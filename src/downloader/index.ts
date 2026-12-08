@@ -5,13 +5,17 @@ import { join } from "path";
 import { tmpdir } from "os";
 
 const INSTAGRAM_REGEX = /https?:\/\/(?:www\.)?(?:instagram\.com|instagr\.am)\/(?:p|reel|reels|tv|share\/(?:p|reel))\/[A-Za-z0-9_-]+\/?(?:\?[^\s]*)?/i
-const TIKTOK_REGEX = /https?:\/\/(?:www\.|vm\.|vt\.)?tiktok\.com\/(?:@[\w.-]+\/(?:video|photo)\/\d+|[\w.-]+|\w+)\/?(?:\?[^\s]*)?/i
+const TIKTOK_REGEX = /https?:\/\/(?:[a-zA-Z0-9-]+\.)*(?:tiktok\.com|tt\.site|douyin\.com)\/[^\s<>"'{}|\\^`]+/i
 const YOUTUBE_SHORTS_REGEX = /https?:\/\/(?:www\.)?youtube\.com\/shorts\/[A-Za-z0-9_-]+\/?(?:\?[^\s]*)?/i
 const TWITTER_X_REGEX = /https?:\/\/(?:www\.|mobile\.)?(?:twitter\.com|x\.com)\/(?:[\w.-]+)\/status\/\d+\/?(?:\?[^\s]*)?/i
 const VK_REGEX = /https?:\/\/(?:www\.|m\.)?(?:vk\.com|vk\.ru)\/(?:clip|video|wall)[-?\d_]+\/?(?:\?[^\s]*)?/i
 const REDDIT_REGEX = /https?:\/\/(?:www\.)?(?:reddit\.com\/r\/[\w.-]+\/comments\/\w+(?:\/[\w.-]*)?|[vi]\.redd\.it\/\w+)\/?(?:\?[^\s]*)?/i
 const PINTEREST_REGEX = /https?:\/\/(?:www\.)?(?:pinterest\.[a-z.]+\/pin\/\d+|pin\.it\/[\w-]+)\/?(?:\?[^\s]*)?/i
 const THREADS_REGEX = /https?:\/\/(?:www\.)?(?:threads\.net|threads\.com)\/(?:@[\w.-]+\/post\/[\w-]+|t\/[\w-]+|post\/[\w-]+|share\/[\w-]+)\/?(?:\?[^\s]*)?/i
+
+function cleanExtractedUrl(rawUrl: string): string {
+    return rawUrl.replace(/[.,!?:;]+$/, '')
+}
 
 const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
 
@@ -159,49 +163,49 @@ function spawnProcess(binPath: string, args: string[], spawnEnv: Record<string, 
 export function extractSupportedUrl(text: string): { url: string; platform: SupportedPlatform } | null {
     const igMatch = text.match(INSTAGRAM_REGEX)
     if (igMatch) return {
-        url: igMatch[0],
+        url: cleanExtractedUrl(igMatch[0]),
         platform: 'instagram'
     }
 
     const ttMatch = text.match(TIKTOK_REGEX)
     if (ttMatch) return {
-        url: ttMatch[0],
+        url: cleanExtractedUrl(ttMatch[0]),
         platform: 'tiktok'
     }
 
     const ytMatch = text.match(YOUTUBE_SHORTS_REGEX)
     if (ytMatch) return {
-        url: ytMatch[0],
+        url: cleanExtractedUrl(ytMatch[0]),
         platform: 'youtube'
     }
 
     const txMatch = text.match(TWITTER_X_REGEX)
     if (txMatch) return {
-        url: txMatch[0],
+        url: cleanExtractedUrl(txMatch[0]),
         platform: 'twitter'
     }
 
     const vkMatch = text.match(VK_REGEX)
     if (vkMatch) return {
-        url: vkMatch[0],
+        url: cleanExtractedUrl(vkMatch[0]),
         platform: 'vk'
     }
 
     const redditMatch = text.match(REDDIT_REGEX)
     if (redditMatch) return {
-        url: redditMatch[0],
+        url: cleanExtractedUrl(redditMatch[0]),
         platform: 'reddit'
     }
 
     const pinMatch = text.match(PINTEREST_REGEX)
     if (pinMatch) return {
-        url: pinMatch[0],
+        url: cleanExtractedUrl(pinMatch[0]),
         platform: 'pinterest'
     }
 
     const threadsMatch = text.match(THREADS_REGEX)
     if (threadsMatch) return {
-        url: threadsMatch[0],
+        url: cleanExtractedUrl(threadsMatch[0]),
         platform: 'threads'
     }
 
@@ -344,12 +348,21 @@ function buildTikTokApiParams(awemeId: string): string {
     }).toString()
 }
 
+export function normalizeTikTokUrl(url: string): string {
+    let u = url
+    if (u.includes('tt.site')) {
+        u = u.replace(/^(https?:\/\/)(?:[a-zA-Z0-9-]+\.)?tt\.site\//i, '$1www.tiktok.com/')
+    }
+    return u
+}
+
 async function extractTikTokId(url: string): Promise<string | null> {
-    const directMatch = url.match(/\d{17,21}/)
+    const normalized = normalizeTikTokUrl(url)
+    const directMatch = normalized.match(/\d{17,21}/)
     if (directMatch) {
         return directMatch[0]
     }
-    const resolved = await resolveRedirectUrl(url)
+    const resolved = await resolveRedirectUrl(normalized)
     const resolvedMatch = resolved.match(/\d{17,21}/)
     return resolvedMatch ? resolvedMatch[0] : null
 }
@@ -483,7 +496,7 @@ async function fetchTikTokAppApi(url: string, tempDir: string, filePrefix: strin
 
 async function fetchTikWMApi(url: string, tempDir: string, filePrefix: string): Promise<MediaDownloadResult | null> {
     try {
-        let targetUrl = url
+        let targetUrl = normalizeTikTokUrl(url)
         if (targetUrl.includes('vt.tiktok.com') || targetUrl.includes('vm.tiktok.com') || targetUrl.includes('t.tiktok.com') || targetUrl.includes('/t/')) {
             targetUrl = await resolveRedirectUrl(targetUrl)
         }
@@ -605,10 +618,44 @@ async function fetchTikTokApi(url: string, tempDir: string, filePrefix: string):
 }
 
 async function resolveRedirectUrl(url: string): Promise<string> {
+    let currentUrl = normalizeTikTokUrl(url)
+
+    // Fast inspection of HTTP redirects (up to 3 hops)
+    for (let hop = 0; hop < 3; hop++) {
+        try {
+            const controller = new AbortController()
+            const timeoutId = setTimeout(() => controller.abort(), 8000)
+            const response = await fetch(currentUrl, {
+                method: 'GET',
+                redirect: 'manual',
+                headers: {
+                    'User-Agent': USER_AGENT,
+                    'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
+                },
+                signal: controller.signal
+            })
+            clearTimeout(timeoutId)
+
+            const location = response.headers.get('location')
+            if (location) {
+                currentUrl = location.startsWith('http') ? location : new URL(location, currentUrl).toString()
+                if (currentUrl.match(/\d{17,21}/)) {
+                    return currentUrl
+                }
+                continue
+            }
+        } catch {}
+        break
+    }
+
+    if (currentUrl !== url) {
+        return currentUrl
+    }
+
     try {
         const controller = new AbortController()
         const timeoutId = setTimeout(() => controller.abort(), 10000)
-        const response = await fetch(url, {
+        const response = await fetch(currentUrl, {
             method: 'GET',
             redirect: 'follow',
             headers: {
@@ -618,11 +665,11 @@ async function resolveRedirectUrl(url: string): Promise<string> {
             signal: controller.signal
         })
         clearTimeout(timeoutId)
-        if (response.url && response.url !== url) {
+        if (response.url && response.url !== currentUrl) {
             return response.url
         }
     } catch {}
-    return url
+    return currentUrl
 }
 
 async function fetchThreadsDirect(url: string, tempDir: string, filePrefix: string): Promise<MediaDownloadResult | null> {
@@ -788,7 +835,8 @@ export async function downloadMedia(url: string, platform: SupportedPlatform): P
     const outputTemplate = join(tempDir, `${filePrefix}_%(playlist_index|autonumber)02d.%(ext)s`)
 
     if (platform === 'tiktok') {
-        const directResult = await fetchTikTokApi(url, tempDir, filePrefix)
+        const normalizedUrl = normalizeTikTokUrl(url)
+        const directResult = await fetchTikTokApi(normalizedUrl, tempDir, filePrefix)
         if (directResult) {
             return directResult
         }
@@ -809,6 +857,7 @@ export async function downloadMedia(url: string, platform: SupportedPlatform): P
 
     let targetUrl = url
     if (platform === 'tiktok') {
+        targetUrl = normalizeTikTokUrl(targetUrl)
         if (targetUrl.includes('vt.tiktok.com') || targetUrl.includes('vm.tiktok.com') || targetUrl.includes('t.tiktok.com') || targetUrl.includes('/t/')) {
             targetUrl = await resolveRedirectUrl(targetUrl)
         }

@@ -29,6 +29,22 @@ describe('Downloader Link Extraction Test', () => {
         assert.equal(res?.url, 'https://www.tiktok.com/@arqsvild/photo/7670305590068923656?_r=1&_t=ZS-98d1AbjVTcq')
     })
 
+    test('Detects TikTok tt.site shortlink', () => {
+        const text = 'Look at this: https://www.tt.site/t/ZSghTd2p1/'
+        const res = extractSupportedUrl(text)
+        assert.notEqual(res, null)
+        assert.equal(res?.platform, 'tiktok')
+        assert.equal(res?.url, 'https://www.tt.site/t/ZSghTd2p1/')
+    })
+
+    test('Detects TikTok /t/ shortlink and strips trailing punctuation', () => {
+        const text = 'Here is a video https://www.tiktok.com/t/ZSghTd2p1/.'
+        const res = extractSupportedUrl(text)
+        assert.notEqual(res, null)
+        assert.equal(res?.platform, 'tiktok')
+        assert.equal(res?.url, 'https://www.tiktok.com/t/ZSghTd2p1/')
+    })
+
     test('Detects YouTube Shorts link', () => {
         const text = 'Hey watch https://youtube.com/shorts/dQw4w9WgXcQ?feature=share'
         const res = extractSupportedUrl(text)

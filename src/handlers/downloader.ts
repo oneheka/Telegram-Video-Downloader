@@ -30,8 +30,12 @@ export async function handleMessageDownloader(ctx: CustomContext, next: () => Pr
     const text = ctx.message?.text || ctx.channelPost?.text
     if (!text) return next()
 
+    console.log(`📩 Incoming message [chat: ${ctx.chat?.id}, from: ${ctx.from?.id}]: ${text.slice(0, 100)}`)
+
     const match = extractSupportedUrl(text)
     if (!match) return next()
+
+    console.log(`🎯 Detected supported URL [${match.platform}]: ${match.url}`)
 
     const isGroup = ctx.chat && (ctx.chat.type === 'group' || ctx.chat.type === 'supergroup')
 
